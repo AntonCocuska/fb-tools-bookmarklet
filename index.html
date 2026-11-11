@@ -77,6 +77,7 @@
   <li><b>Set address</b>: список Account IDs → массово ставит адрес/валюту/таймзону. Адрес на выбор: <b>Manchester, NH 03104</b> (2238 Elm St, как в лидинге; по умолчанию) или Wilmington, DE 19801. Часовой пояс: Europe/Kiev (по умолчанию), America/New_York, Europe/Moscow. Валюта USD. Блок «Будет записано» показывает, что уйдёт; выбор запоминается в браузере.</li>
   <li><b>Attach card</b>: Account IDs ↔ Cards построчно, опц. «сделать карту основной».</li>
   <li><b>Порог</b>: массово ставит порог списания (billing threshold). Сумма в валюте кабинета, <b>min</b> / <b>max</b> — границы FB для кабинета; свой порог для кабинета — строкой <code>ID сумма</code>. «Проверить текущие» только читает порог, min/max и валюту. Сумма вне границ — кабинет пропускается с ошибкой.</li>
+  <li><b>Оплата</b>: «Оплатить сейчас» пачкой кабинетов. «Проверить долг» показывает долг, статус и карту; «Оплатить» — после подтверждения с общей суммой списывает весь долг с основной карты кабинета (долг меньше минимума FB — платится минимум, если кабинет разрешает переплату). Галочка «Только grace» — платить только кабинеты в льготном периоде. Если банк требует 3DS — в логе ссылка на подтверждение.</li>
 </ol>
 
 <h3>Вкладка «Каталог»</h3>
@@ -476,6 +477,7 @@ idoc.write([
 '      <button id="t-addr" class="active">1. Set address</button>',
 '      <button id="t-card">2. Attach card</button>',
 '      <button id="t-thr">3. Порог</button>',
+'      <button id="t-pay">4. Оплата</button>',
 '    </div>',
 '    <div id="tab-addr" class="tab active">',
 '      <div class="cols"><div><label>Адрес</label><select id="addr-sel"></select></div><div><label>Часовой пояс</label><select id="tz-sel"></select></div></div>',
@@ -507,6 +509,15 @@ idoc.write([
 '      <button id="thr-run" class="run" style="margin-left:6px">Set threshold</button>',
 '      <button id="thr-stop" class="stop" style="display:none">Stop</button>',
 '    </div>',
+'    <div id="tab-pay" class="tab">',
+'      <label style="font-weight:normal;display:flex;align-items:center;gap:6px"><input type="checkbox" id="pay-grace" style="width:auto"> Только кабинеты в льготном периоде (grace)</label>',
+'      <label>Account IDs (по строке, с act_ или без)</label>',
+'      <textarea id="pay-accs" placeholder="1133545425604191"></textarea>',
+'      <div class="muted" style="font-size:11px;margin-top:4px">Списывает весь долг с основной карты кабинета. Перед оплатой — подтверждение с общей суммой.</div>',
+'      <button id="pay-check" class="run">Проверить долг</button>',
+'      <button id="pay-run" class="run" style="margin-left:6px">Оплатить</button>',
+'      <button id="pay-stop" class="stop" style="display:none">Stop</button>',
+'    </div>',
 '    <div class="log" id="log">Готов.</div>',
 '  </div>',
 '</div>',
@@ -522,14 +533,14 @@ span.textContent = msg + '\n';
 $log.appendChild(span);
 $log.scrollTop = $log.scrollHeight;
 }
-$('btn-close').onclick = function () { cardStopped = true; addrStopped = true; thrStopped = true; if (worker && !worker.closed) { try { worker.close(); } catch (e) {} } host.remove(); billingInited = false; };
+$('btn-close').onclick = function () { cardStopped = true; addrStopped = true; thrStopped = true; payStopped = true; if (worker && !worker.closed) { try { worker.close(); } catch (e) {} } host.remove(); billingInited = false; };
 $('btn-min').onclick = function () {
 var b = $('body');
 b.style.display = (b.style.display === 'none') ? '' : 'none';
 };
-['addr', 'card', 'thr'].forEach(function (k) {
+['addr', 'card', 'thr', 'pay'].forEach(function (k) {
 $('t-' + k).onclick = function () {
-['addr', 'card', 'thr'].forEach(function (j) { $('t-' + j).classList.toggle('active', j === k); $('tab-' + j).classList.toggle('active', j === k); });
+['addr', 'card', 'thr', 'pay'].forEach(function (j) { $('t-' + j).classList.toggle('active', j === k); $('tab-' + j).classList.toggle('active', j === k); });
 };
 });
 function buildAddressBody(accId) {
@@ -852,6 +863,181 @@ await sleep(400);
 }
 log('--- Done. OK=' + ok + ' ERR=' + err + (thrStopped ? ' (stopped)' : '') + ' ---', 'muted');
 thrBusy(false);
+};
+var DOC_PAY_LANDING = '28906681262275098';
+var DOC_PAY_NOW     = '27895003280193211';
+var payStopped = false;
+(function () {
+var g = '';
+try { g = localStorage.getItem('__fb_billing_pay_grace') || ''; } catch (e) {}
+$('pay-grace').checked = g === '1';
+$('pay-grace').onchange = function () { try { localStorage.setItem('__fb_billing_pay_grace', $('pay-grace').checked ? '1' : ''); } catch (e) {} };
+})();
+function payBusy(on) {
+$('pay-run').disabled = on;
+$('pay-check').disabled = on;
+$('pay-stop').style.display = on ? 'inline-block' : 'none';
+if (on) payStopped = false;
+}
+$('pay-stop').onclick = function () { payStopped = true; log('--- stop requested ---', 'muted'); };
+function logLink(msg, url) {
+var span = idoc.createElement('span');
+span.className = 'warn';
+span.appendChild(idoc.createTextNode(msg + ' '));
+var a = idoc.createElement('a');
+a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = url;
+a.style.color = '#58a6ff';
+span.appendChild(a);
+span.appendChild(idoc.createTextNode('\n'));
+$log.appendChild(span);
+$log.scrollTop = $log.scrollHeight;
+}
+function payUuid() { return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)); }
+function payB64(s) { return btoa(unescape(encodeURIComponent(s))).replace(/=+$/, ''); }
+async function payGql(friendlyName, docId, variables) {
+var p = {
+av: USER_ID, __user: USER_ID, __a: '1', __req: '1',
+__hs: SITE.hsi || '', dpr: '1', __rev: SITE.client_revision || '',
+__ccg: 'GOOD', lsd: LSD || '', jazoest: calcJazoest(DTSG),
+__spin_r: SITE.__spin_r || '', __spin_b: SITE.__spin_b || 'trunk',
+__spin_t: SITE.__spin_t || String(Math.floor(Date.now() / 1000)),
+fb_dtsg: DTSG, fb_api_caller_class: 'RelayModern', fb_api_req_friendly_name: friendlyName,
+variables: JSON.stringify(variables), server_timestamps: 'true', doc_id: docId
+};
+var r = await fetch(location.origin + '/api/graphql/', {
+method: 'POST', credentials: 'include',
+headers: { 'content-type': 'application/x-www-form-urlencoded' },
+body: new URLSearchParams(p).toString()
+});
+var t = await r.text();
+var first = t.split(/\r?\n/).filter(function (l) { return l.trim().charAt(0) === '{'; })[0] || t;
+try { return JSON.parse(first); } catch (e) { return { _raw: t.slice(0, 300), _status: r.status }; }
+}
+function payParse() {
+var m = $('pay-accs').value.match(/\d{6,}/g) || [], seen = {}, out = [];
+for (var i = 0; i < m.length; i++) { if (!seen[m[i]]) { seen[m[i]] = 1; out.push(m[i]); } }
+return out;
+}
+async function payInfo(id) {
+var j = await payGql('BillingPayNowLandingScreenQuery', DOC_PAY_LANDING, { intent: 'PAY_NOW', paymentAccountID: id });
+var pa = j && j.data && j.data.payment_account;
+if (!pa || !pa.billable_account) throw new Error(thrErr(j));
+var ba = pa.billable_account;
+var bal = ba.account_balance_with_tax || ba.account_balance || {};
+var methods = pa.billing_payment_methods || [];
+var card = null;
+for (var i = 0; i < methods.length; i++) {
+var c = methods[i].credential;
+if (c && c.credential_type === 'CREDIT_CARD' && (methods[i].usability || 'USABLE') === 'USABLE' && !c.is_expired) { card = c; break; }
+}
+var cur = bal.currency || ba.currency || 'USD';
+return {
+cents: parseInt(bal.amount_with_offset || '0', 10),
+min: parseInt((ba.pay_now_minimum_amount || {}).amount_with_offset || '100', 10),
+cur: cur, off: thrOffset(cur),
+status: ba.billable_account_status || ba.account_status || '',
+overpay: ba.is_pay_now_overpayment_eligible === true,
+card: card
+};
+}
+function payAmt(units, off) { return (units / off).toFixed(off === 1 ? 0 : 2); }
+function payDecide(t, onlyGrace) {
+if (t.cents <= 0) return { skip: 'нет долга' };
+if (onlyGrace && t.status !== 'IN_GRACE_PERIOD') return { skip: 'не в льготном периоде' };
+if (!t.card) return { skip: 'нет рабочей карты' };
+if (t.cents < t.min && !t.overpay) return { skip: 'меньше минимума ' + payAmt(t.min, t.off) + ', переплата недоступна' };
+return { pay: Math.max(t.cents, t.min) };
+}
+function payCardStr(c) { return c ? (c.card_association_name || 'card') + ' *' + (c.last_four_digits || '') : 'нет карты'; }
+async function payScan(list, onlyGrace) {
+var plan = [];
+for (var i = 0; i < list.length; i++) {
+if (payStopped) break;
+var pre = '[' + (i + 1) + '/' + list.length + '] ' + list[i];
+try {
+var t = await payInfo(list[i]);
+var d = payDecide(t, onlyGrace);
+var info = pre + ' · ' + t.status + ' · долг ' + payAmt(t.cents, t.off) + ' ' + t.cur + ' · ' + payCardStr(t.card);
+if (d.skip) log(info + ' → пропуск: ' + d.skip, 'muted');
+else {
+log(info + ' → к оплате ' + payAmt(d.pay, t.off) + (d.pay > t.cents ? ' (минимум, переплата ' + payAmt(d.pay - t.cents, t.off) + ')' : ''), 'ok');
+plan.push({ id: list[i], units: d.pay, cur: t.cur, off: t.off, cred: t.card.credential_id });
+}
+} catch (e) { log(pre + ' ✗ ' + (e.message || e), 'err'); }
+await sleep(300);
+}
+return plan;
+}
+$('pay-check').onclick = async function () {
+var list = payParse();
+if (!list.length) { log('нет валидных ID', 'err'); return; }
+payBusy(true);
+var onlyGrace = $('pay-grace').checked;
+log('--- Оплата: проверка ' + list.length + ' accounts' + (onlyGrace ? ' (только grace)' : '') + ' ---', 'muted');
+var plan = await payScan(list, onlyGrace);
+var sums = {};
+plan.forEach(function (p) { sums[p.cur] = (sums[p.cur] || 0) + p.units; });
+log('--- К оплате: ' + plan.length + ' · ' + (Object.keys(sums).map(function (c) { return payAmt(sums[c], thrOffset(c)) + ' ' + c; }).join(', ') || '0') + ' ---', 'muted');
+payBusy(false);
+};
+$('pay-run').onclick = async function () {
+var list = payParse();
+if (!list.length) { log('нет валидных ID', 'err'); return; }
+payBusy(true);
+var onlyGrace = $('pay-grace').checked;
+log('--- Оплата: проверка ' + list.length + ' accounts' + (onlyGrace ? ' (только grace)' : '') + ' ---', 'muted');
+var plan = await payScan(list, onlyGrace);
+if (payStopped) { log('--- stopped ---', 'muted'); payBusy(false); return; }
+if (!plan.length) { log('--- Оплачивать нечего ---', 'muted'); payBusy(false); return; }
+var sums = {};
+plan.forEach(function (p) { sums[p.cur] = (sums[p.cur] || 0) + p.units; });
+var totalStr = Object.keys(sums).map(function (c) { return payAmt(sums[c], thrOffset(c)) + ' ' + c; }).join(', ');
+var lines = plan.slice(0, 40).map(function (p) { return p.id + ': ' + payAmt(p.units, p.off) + ' ' + p.cur; });
+if (plan.length > 40) lines.push('... и ещё ' + (plan.length - 40));
+if (!confirm('Оплатить ' + plan.length + ' кабинетов на сумму ' + totalStr + '?\n\n' + lines.join('\n'))) { log('--- Отменено ---', 'muted'); payBusy(false); return; }
+var ok = 0, err = 0, tds = [];
+for (var i = 0; i < plan.length; i++) {
+if (payStopped) break;
+var p = plan[i], amt = payAmt(p.units, p.off);
+var pre = '[' + (i + 1) + '/' + plan.length + '] ' + p.id;
+var sess = 'upl_' + Date.now() + '_' + payUuid();
+var token = payB64(JSON.stringify({
+payload: payB64(JSON.stringify({ data: { amount: String(p.units), cred_id: p.cred, currency: p.cur }, nonce: payUuid(), op: 'CHARGE', ver: 1 })),
+signatures: []
+}));
+try {
+var j = await payGql('BillingPayNowOrSettleStatePayNowOrSettleMutation', DOC_PAY_NOW, { input: {
+credential_id: p.cred,
+payment_amount: { amount: amt, currency: p.cur },
+payment_legacy_account_id: p.id,
+upl_logging_data: {
+billing_notification_id: '', context: 'billingpaynow', credential_id: p.cred, credential_type: 'CREDIT_CARD',
+entry_point: 'BILLING_HUB', external_flow_id: sess,
+target_name: 'BillingPayNowOrSettleStatePayNowOrSettleMutation', user_session_id: sess,
+wizard_config_name: 'PAY_NOW_SUBCONFIG', wizard_name: 'PAY_NOW_EP',
+wizard_screen_name: 'pay_now_settle_review_state_display', wizard_session_id: 'upl_wizard_' + Date.now() + '_' + payUuid()
+},
+platform_trust_token: token,
+actor_id: USER_ID,
+client_mutation_id: String(Date.now() % 100000)
+} });
+var res = j && j.data && j.data.billable_account_pay_now_or_settle;
+if (!res || (j.errors && j.errors[0])) throw new Error(thrErr(j));
+if (res.next_action) {
+var uri = res.next_action.external_uri || '';
+tds.push({ id: p.id, amt: amt + ' ' + p.cur, uri: uri });
+if (uri) logLink(pre + ' ⚠ ' + amt + ' ' + p.cur + ' — банк требует 3DS:', uri);
+else log(pre + ' ⚠ требуется действие: ' + JSON.stringify(res.next_action).slice(0, 200), 'warn');
+} else { log(pre + ' ✓ оплачено ' + amt + ' ' + p.cur, 'ok'); ok++; }
+} catch (e) { log(pre + ' ✗ ' + (e.message || e), 'err'); err++; }
+await sleep(2500);
+}
+log('--- Done. Оплачено=' + ok + ' 3DS=' + tds.length + ' ERR=' + err + (payStopped ? ' (stopped)' : '') + ' ---', 'muted');
+if (tds.length) {
+log('Подтвердить 3DS (открыть ссылку, пройти проверку банка):', 'warn');
+tds.forEach(function (x) { if (x.uri) logLink(x.id + ' · ' + x.amt + ' →', x.uri); else log(x.id + ' · ' + x.amt, 'warn'); });
+}
+payBusy(false);
 };
 var worker = null;
 var cardStopped = false;
