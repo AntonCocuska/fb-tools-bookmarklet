@@ -76,7 +76,7 @@
 <h3>Вкладка «Billing»</h3>
 <ol>
   <li>Работает там, где открыт твой Billing Hub — <code>adsmanager.facebook.com</code> или <code>business.facebook.com</code> (worker-вкладка открывается на том же домене).</li>
-  <li><b>Set address</b>: список Account IDs → массово ставит адрес/валюту/таймзону. Адрес на выбор: <b>Manchester, NH 03104</b> (2238 Elm St, как в лидинге; по умолчанию) или Wilmington, DE 19801. Часовой пояс: Europe/Kiev (по умолчанию), America/New_York, Europe/Moscow. Валюта USD. Блок «Будет записано» показывает, что уйдёт; выбор запоминается в браузере.</li>
+  <li><b>Set address</b>: список Account IDs → массово ставит адрес/валюту/таймзону. Адрес на выбор: <b>Manchester, NH 03104</b> (2238 Elm St, как в лидинге; по умолчанию) или Wilmington, DE 19801. Часовой пояс: Europe/Kiev (по умолчанию), America/New_York, Europe/Moscow, Europe/Istanbul. Валюта USD. Блок «Будет записано» показывает, что уйдёт; выбор запоминается в браузере.</li>
   <li><b>Attach card</b>: Account IDs ↔ Cards построчно, опц. «сделать карту основной».</li>
   <li><b>Порог</b>: массово ставит порог списания (billing threshold). Сумма в валюте кабинета, <b>min</b> / <b>max</b> — границы FB для кабинета; свой порог для кабинета — строкой <code>ID сумма</code>. «Проверить текущие» только читает порог, min/max и валюту. Сумма вне границ — кабинет пропускается с ошибкой.</li>
   <li><b>Оплата</b>: «Оплатить сейчас» пачкой кабинетов. «Проверить долг» показывает долг, статус и карту; «Оплатить» — после подтверждения с общей суммой списывает весь долг с основной карты кабинета (долг меньше минимума FB — платится минимум, если кабинет разрешает переплату). Галочка «Только grace» — платить только кабинеты в льготном периоде. Если банк требует 3DS — в логе ссылка на подтверждение.</li>
@@ -448,7 +448,7 @@ var ADDRESSES = [
 {key: 'nh', label: 'Manchester, NH 03104 (US)', country_code: 'US', state: 'NH', city: 'Manchester', zip: '03104', street1: '2238 Elm St', street2: ''},
 {key: 'de', label: 'Wilmington, DE 19801 (US)', country_code: 'US', state: 'DE', city: 'Wilmington', zip: '19801', street1: '', street2: ''}
 ];
-var TIMEZONES = ['Europe/Kiev', 'America/New_York', 'Europe/Moscow'];
+var TIMEZONES = ['Europe/Kiev', 'America/New_York', 'Europe/Moscow', 'Europe/Istanbul'];
 var ADDRESS = ADDRESSES[0];
 var CURRENCY = 'USD';
 var TIMEZONE = TIMEZONES[0];
